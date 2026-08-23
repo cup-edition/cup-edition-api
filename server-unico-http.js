@@ -15,7 +15,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
 
-  // ping pro cron-job.org a cada 10min
+  // ping pro cron-job.org a cada 13min
   if (req.method === 'GET' && req.url === '/ping') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('Estou acordado!');
@@ -126,4 +126,4 @@ const server = http.createServer(async (req, res) => {
 });
 
 const PORT = process.env.PORT || 10000;
-server.listen(PORT,'0.0.0.0',()=> console.log(`✅ Servidor único (MP+Asaas) rodando na porta ${PORT} - /ping a cada 10min`));
+server.listen(PORT,'0.0.0.0',()=> console.log(`✅ Servidor único (MP+Asaas) rodando na porta ${PORT} - /ping a cada 13min`));
