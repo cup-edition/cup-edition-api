@@ -1,6 +1,7 @@
 const MERCADO_PAGO_TOKEN = process.env.MERCADO_PAGO_TOKEN;
 const ASAAS_TOKEN = process.env.ASAAS_API_TOKEN;
 const ASAAS_BASE_URL = 'https://api.asaas.com/v3';
+const FIREBASE_DB_URL = process.env.FIREBASE_DB_URL || 'https://sistema-inscricoes-e9241-default-rtdb.firebaseio.com';
 
 if (!MERCADO_PAGO_TOKEN) console.error('❌ ERRO: Token MERCADO_PAGO_TOKEN não configurado!');
 else console.log('✅ Token MP carregado!');
@@ -73,6 +74,40 @@ module.exports = async (req, res) => {
     }catch(e){ return res.status(500).json({erro:e.message}); }
   }
 
+  // ===== WEBHOOK MERCADO PAGO - POST /webhook-mp (sem polling) =====
+  if (req.method === 'POST' && url.includes('/webhook')) {
+    try{
+      const raw = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
+      // MP envia {type:'payment', data:{id:'...'}} ou {action:'payment.created', data:{id}} ou direto {data:{id}}
+      const paymentId = String(raw.data?.id || raw.dataId || raw.id || raw.resource?.split('/').pop() || '').trim();
+      console.log('Webhook MP:', JSON.stringify(raw).slice(0,400), 'paymentId:', paymentId);
+      if(!paymentId) return res.status(200).json({ok:true, msg:'sem paymentId'});
+      const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, { headers:{'Authorization':`Bearer ${MERCADO_PAGO_TOKEN}`} });
+      const mpData = await mpRes.json();
+      console.log('MP status:', mpData.status, 'id:', paymentId);
+      if(mpData.status !== 'approved') return res.status(200).json({ok:true, status: mpData.status});
+      // Atualiza Firebase RTDB via REST
+      const fbRes = await fetch(`${FIREBASE_DB_URL}/inscricoes.json`);
+      const inscricoes = await fbRes.json() || [];
+      let alterado = false;
+      const lista = Array.isArray(inscricoes) ? inscricoes : Object.values(inscricoes);
+      lista.forEach(insc=>{
+        if(insc && insc.pix_data && String(insc.pix_data.payment_id)===String(paymentId) && insc.status!=='aprovado'){
+          insc.status='aprovado';
+          insc.pagamento_aprovado=true;
+          insc.data_pagamento=Date.now();
+          insc.data_aprovacao=Date.now();
+          alterado=true;
+          console.log('Webhook aprovou:', insc.nome);
+        }
+      });
+      if(alterado){
+        await fetch(`${FIREBASE_DB_URL}/inscricoes.json`, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(lista) });
+      }
+      return res.status(200).json({ok:true, alterado, status: mpData.status});
+    }catch(e){ console.error('Webhook erro:', e.message); return res.status(200).json({ok:false, erro:e.message}); }
+  }
+
   // ===== POST /enviar-pix  E  POST /  (Mercado Pago / Asaas) =====
   if (req.method === 'POST' && (url.includes('/enviar-pix') || url === '/' || url === '/api' || url.includes('/api'))) {
     try{
@@ -95,7 +130,7 @@ module.exports = async (req, res) => {
       const dataExpiracao=new Date(); dataExpiracao.setDate(dataExpiracao.getDate()+3);
       const dataExpiracaoFormatada=dataExpiracao.toISOString();
       console.log(`🔄 MP PIX: ${nome} - R$ ${valor} expira ${dataExpiracaoFormatada}`);
-      const response=await fetch('https://api.mercadopago.com/v1/payments',{ method:'POST', headers:{'Authorization':`Bearer ${MERCADO_PAGO_TOKEN}`,'Content-Type':'application/json','X-Idempotency-Key':idempotencyKey}, body:JSON.stringify({transaction_amount:parseFloat(valor),description:`Cup Edition - ${nome}`,payment_method_id:'pix',date_of_expiration:dataExpiracaoFormatada,payer:{email:emailPagador,first_name:nome,identification:{type:'CPF',number:cpfLimpo}}})});
+      const response=await fetch('https://api.mercadopago.com/v1/payments',{ method:'POST', headers:{'Authorization':`Bearer ${MERCADO_PAGO_TOKEN}`,'Content-Type':'application/json','X-Idempotency-Key':idempotencyKey}, body:JSON.stringify({transaction_amount:parseFloat(valor),description:`Cup Edition - ${nome}`,payment_method_id:'pix',date_of_expiration:dataExpiracaoFormatada,notification_url:'https://cup-edition-api.vercel.app/webhook-mp',payer:{email:emailPagador,first_name:nome,identification:{type:'CPF',number:cpfLimpo}}})});
       const data=await response.json();
       if(data.point_of_interaction?.transaction_data){
         console.log(`✅ MP PIX ${nome} ID:${data.id}`);
