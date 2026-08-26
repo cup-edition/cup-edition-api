@@ -1,6 +1,0 @@
-{
-  "name": "cup-edition-api",
-  "version": "1.0.0",
-  "main": "server-unico-http.js",
-  "scripts": { "start": "node server-unico-http.js" }
-}
